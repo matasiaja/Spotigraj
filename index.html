@@ -2164,6 +2164,25 @@ const SUPABASE_URL = 'https://xjwbofgfdwivomvlppfm.supabase.co';
 const SUPABASE_KEY = 'sb_publishable__yBtwe_DMyYk8ZvuxtAhIw_WNr3zXIS';
 const SYSTEM_ACCOUNT_ID = '00000000-0000-4000-a000-000000000001';
 
+// Wszystkie kolumny public.profiles OPRÓCZ phone — phone nie jest już
+// bezpośrednio czytelne (patrz supabase/migrations/20261215130000_profiles_hide_phone_column.sql),
+// trzeba go pobierać przez sb.rpc('get_contact_phone', { target }).
+// Ta lista MUSI być zgodna z GRANT SELECT (...) w tamtej migracji.
+const PROFILE_COLUMNS = 'id,username,full_name,role,roles,city,bio,genres,looking_for,avatar_color,avatar_url,status,vacation_until,stand_by,gender,experience_level,nationality,languages,is_premium,badge,theme_preference,notif_email,notif_likes,notif_push,referral_code';
+
+// Dociąga telefon profilu (własnego lub cudzego) przez RPC, respektując
+// regułę "telefon widoczny po matchu" — null gdy caller nie ma do niego
+// dostępu (patrz get_contact_phone w migracjach).
+async function fetchContactPhone(targetId) {
+  try {
+    const { data } = await sb.rpc('get_contact_phone', { target: targetId });
+    return data || null;
+  } catch (e) {
+    console.warn('fetchContactPhone error:', e);
+    return null;
+  }
+}
+
 const STORAGE_KEY = 'sb-xjwbofgfdwivomvlppfm-auth-token';
 
 // Prosty synchroniczny storage — Supabase wymaga sync getItem
@@ -2615,9 +2634,10 @@ async function login() {
     showApp();
 
     // Załaduj profil w tle
-    sb.from('profiles').select('*').eq('id', currentUser.id).single().then(({ data: profile }) => {
+    sb.from('profiles').select(PROFILE_COLUMNS).eq('id', currentUser.id).single().then(async ({ data: profile }) => {
       if (profile) {
         currentProfile = profile;
+        currentProfile.phone = await fetchContactPhone(currentUser.id);
         loadMyProfile();
         loadDiscover();
       } else {
@@ -2910,7 +2930,7 @@ setInterval(() => {
 async function loadProfile() {
   try {
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
-    const query = sb.from('profiles').select('*').eq('id', currentUser.id).single();
+    const query = sb.from('profiles').select(PROFILE_COLUMNS).eq('id', currentUser.id).single();
     const { data, error } = await Promise.race([query, timeout]);
 
     if (error) {
@@ -2936,6 +2956,7 @@ async function loadProfile() {
       showOnboarding();
     } else {
       currentProfile = data;
+      currentProfile.phone = await fetchContactPhone(currentUser.id);
       showApp();
     }
   } catch(e) {
@@ -2946,9 +2967,10 @@ async function loadProfile() {
       // Spróbuj ponownie w tle
       setTimeout(async () => {
         try {
-          const { data } = await sb.from('profiles').select('*').eq('id', currentUser.id).single();
+          const { data } = await sb.from('profiles').select(PROFILE_COLUMNS).eq('id', currentUser.id).single();
           if (data) {
             currentProfile = data;
+            currentProfile.phone = await fetchContactPhone(currentUser.id);
             loadMyProfile();
             loadDiscover();
           } else {
@@ -3813,7 +3835,7 @@ async function loadDiscover() {
   // Get already swiped + profiles równolegle
   const [{ data: swiped }, { data: allProfiles }] = await Promise.all([
     sb.from('matches').select('target_id').eq('user_id', currentUser.id),
-    sb.from('profiles').select('*').limit(100)
+    sb.from('profiles').select(PROFILE_COLUMNS).limit(100)
   ]);
   const swipedIds = new Set((swiped || []).map(s => s.target_id));
   swipedIds.add(currentUser.id);
@@ -4569,7 +4591,7 @@ async function loadConversations() {
 
   await refreshUnreadCounts();
 
-  const { data: profiles } = await sb.from('profiles').select('*').in('id', mutuals);
+  const { data: profiles } = await sb.from('profiles').select(PROFILE_COLUMNS).in('id', mutuals);
   list.innerHTML = '';
   (profiles || []).forEach(p => {
     const initials = escapeHtml((p.full_name || 'M').split(' ').map(w => w[0]).join('').toUpperCase().slice(0,2));
@@ -4612,7 +4634,7 @@ async function openChat(userId) {
 }
 
 async function _openChatBody(userId) {
-  const { data: p } = await sb.from('profiles').select('*').eq('id', userId).single();
+  const { data: p } = await sb.from('profiles').select(PROFILE_COLUMNS).eq('id', userId).single();
   if (!p) {
     window.history.replaceState({ screen: 'messages' }, '', '/#messages');
     closeChat();
@@ -5661,7 +5683,7 @@ async function loadZastepstwa() {
   try {
     const [zastRes, standRes] = await Promise.all([
       sb.from('zastepstwa').select('*').gt('expires_at', new Date().toISOString()).order('event_date', { ascending: true }),
-      sb.from('profiles').select('id,full_name,role,city,genres,avatar_color,phone,status,gender').eq('stand_by', true).neq('id', currentUser?.id).neq('id', SYSTEM_ACCOUNT_ID)
+      sb.rpc('get_standby_musicians')
     ]);
     items = zastRes.data || [];
     standByMusicians = standRes.data || [];
@@ -5748,7 +5770,11 @@ async function contactStandBy(userId) {
     return;
   }
   // Pobierz telefon muzyka Stand By
-  const { data: p } = await sb.from('profiles').select('full_name,phone,role,gender').eq('id', userId).single();
+  const [{ data: p }, phone] = await Promise.all([
+    sb.from('profiles').select('full_name,role,gender').eq('id', userId).single(),
+    fetchContactPhone(userId),
+  ]);
+  if (p) p.phone = phone;
   if (p?.phone) {
     const popup = document.createElement('div');
     popup.id = 'standby-contact-popup';

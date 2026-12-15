@@ -1,4 +1,4 @@
-const CACHE = 'spotigraj-v36';
+const CACHE = 'spotigraj-v37';
 const ASSETS = [
   '/',
   '/index.html',
