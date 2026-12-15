@@ -2533,10 +2533,10 @@ if (document.readyState === 'loading') {
 
 }
 
-sb.auth.onAuthStateChange(async (event, session) => {
+sb.auth.onAuthStateChange((event, session) => {
   if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') && session) {
     currentUser = session.user;
-    if (!currentProfile) await loadProfile();
+    if (!currentProfile) setTimeout(() => { loadProfile(); }, 0);
   } else if (event === 'SIGNED_OUT') {
     currentUser = null;
     currentProfile = null;
@@ -2943,7 +2943,17 @@ function closeExternalPage() {
 }
 
 async function logout() {
-  await sb.auth.signOut();
+  try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { console.warn('signOut error:', e); }
+  // Zawsze wyczyść lokalną sesję, nawet jeśli serwer zwrócił błąd (np. 403 session_not_found)
+  try {
+    Object.keys(localStorage)
+      .filter(k => k.startsWith('sb-') && k.endsWith('-auth-token'))
+      .forEach(k => localStorage.removeItem(k));
+  } catch (e) {}
+  currentUser = null;
+  currentProfile = null;
+  if (unreadSub) { unreadSub.unsubscribe(); unreadSub = null; }
+  showAuth();
 }
 
 // ── PROFILE LOAD ──────────────────────────────────────────────────
@@ -2952,7 +2962,10 @@ setInterval(() => {
   if (currentUser) sb.from('profiles').select('id').eq('id', currentUser.id).single().catch(() => {});
 }, 4 * 60 * 1000);
 
+let _profileLoading = false;
 async function loadProfile() {
+  if (_profileLoading) return;
+  _profileLoading = true;
   try {
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
     const query = sb.from('profiles').select(PROFILE_COLUMNS).eq('id', currentUser.id).single();
@@ -3006,6 +3019,8 @@ async function loadProfile() {
     } else {
       showOnboarding();
     }
+  } finally {
+    _profileLoading = false;
   }
 }
 
