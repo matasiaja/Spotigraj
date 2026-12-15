@@ -1184,7 +1184,7 @@ body.premium-mode #looking-for-grid .selected-preview { color: var(--purple-acce
     <div class="ob-avatar-upload" id="ob-avatar-preview" onclick="document.getElementById('ob-avatar-input').click()">📷</div>
     <div class="ob-avatar-hint">Dodaj zdjęcie (opcjonalnie) — profile ze zdjęciem dostają dużo więcej polubień</div>
     <input type="file" id="ob-avatar-input" accept="image/*" style="display:none" onchange="uploadOnboardingAvatar(this)">
-    <div class="field"><label>Imię / pseudonim</label><input type="text" id="ob-name" maxlength="50" placeholder="np. Matt, KasiaVocals..."></div>
+    <div class="field"><label>Imię / pseudonim</label><input type="text" id="ob-name" maxlength="25" placeholder="np. Matt, KasiaVocals..."></div>
     <div class="field">
       <label>Twoja rola</label>
       <select id="ob-role" onchange="syncRoleOptions()">
@@ -2283,6 +2283,7 @@ const ROLE_SECTIONS = [
   { label: 'Inne', items: ['Student Kierunku Muzycznego','Fan Muzyki','Inne'] },
 ];
 const COLORS = ['#534AB7','#1D9E75','#D85A30','#C0392B','#8E44AD','#2980B9','#27AE60','#E67E22'];
+const BIO_CONTACT_EXEMPT_IDS = ['9f0f9531-c2ce-4cdd-81af-fb2f29e1ed30']; // "Muzyczny wizjer" — zgoda właściciela na link w bio
 
 let currentUser = null;
 let _pendingChatOpen = null; // senderId z powiadomienia otwarty przed gotowością currentUser
@@ -3255,7 +3256,7 @@ async function uploadOnboardingAvatar(input) {
 
 async function saveProfile() {
   clearFieldErrors();
-  const name = document.getElementById('ob-name').value.trim().slice(0, 50);
+  const name = document.getElementById('ob-name').value.trim().slice(0, 25);
   const role = document.getElementById('ob-role').value;
   const role2 = isPremium() ? (document.getElementById('ob-role2')?.value || '') : '';
   const role3 = isPremium() ? (document.getElementById('ob-role3')?.value || '') : '';
@@ -3318,10 +3319,12 @@ async function saveProfile() {
     // Generyczny wykrywacz linków — łapie KAŻDĄ domenę (słowo.tld), w tym skracacze linków (bit.ly, t.me, discord.gg itd.), nie tylko popularne rozszerzenia
     { r: /\b[a-zA-Z0-9-]+\.[a-zA-Z]{2,6}\b(\/\S*)?/, msg: 'Bio nie może zawierać linków — kontakt udostępniany jest automatycznie po matchu.' },
   ];
-  for (const { r, msg } of bioPatterns) {
-    if (r.test(bio)) {
-      markFieldsInvalid('ob-bio');
-      return setErr('ob-err', msg);
+  if (!BIO_CONTACT_EXEMPT_IDS.includes(currentUser?.id)) {
+    for (const { r, msg } of bioPatterns) {
+      if (r.test(bio)) {
+        markFieldsInvalid('ob-bio');
+        return setErr('ob-err', msg);
+      }
     }
   }
 
