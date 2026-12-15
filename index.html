@@ -5735,7 +5735,7 @@ async function loadZastepstwa() {
       ${z.description ? `<div class="zast-desc">${escapeHtml(z.description)}</div>` : ''}
       <div class="zast-footer">
         <span class="zast-time">Wygasa za ${Math.round((new Date(z.expires_at) - Date.now())/(1000*60*60))}h</span>
-        <button class="btn-zast-contact" onclick="contactZastepstwo('${z.user_id || ''}', '${z.demo ? 'demo' : ''}')">Zgłoś się →</button>
+        <button class="btn-zast-contact" onclick="contactZastepstwo('${escapeHtml(z.user_id || '')}', '${z.demo ? 'demo' : ''}')">Zgłoś się →</button>
       </div>`;
     list.appendChild(card);
   });
