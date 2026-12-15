@@ -1184,7 +1184,7 @@ body.premium-mode #looking-for-grid .selected-preview { color: var(--purple-acce
     <div class="ob-avatar-upload" id="ob-avatar-preview" onclick="document.getElementById('ob-avatar-input').click()">📷</div>
     <div class="ob-avatar-hint">Dodaj zdjęcie (opcjonalnie) — profile ze zdjęciem dostają dużo więcej polubień</div>
     <input type="file" id="ob-avatar-input" accept="image/*" style="display:none" onchange="uploadOnboardingAvatar(this)">
-    <div class="field"><label>Imię / pseudonim</label><input type="text" id="ob-name" placeholder="np. Matt, KasiaVocals..."></div>
+    <div class="field"><label>Imię / pseudonim</label><input type="text" id="ob-name" maxlength="50" placeholder="np. Matt, KasiaVocals..."></div>
     <div class="field">
       <label>Twoja rola</label>
       <select id="ob-role" onchange="syncRoleOptions()">
@@ -1448,7 +1448,8 @@ body.premium-mode #looking-for-grid .selected-preview { color: var(--purple-acce
     <div class="onboard-sub">Kilka słów o Tobie (opcjonalnie)</div>
     <div class="field">
       <label>Krótkie bio (opcjonalnie)</label>
-      <textarea id="ob-bio" placeholder="Kilka słów o sobie i czego szukasz... (nie podawaj kontaktów — telefon i czat dostępne po matchu)"></textarea>
+      <textarea id="ob-bio" maxlength="1000" placeholder="Kilka słów o sobie i czego szukasz... (nie podawaj kontaktów — telefon i czat dostępne po matchu)"></textarea>
+      <div id="ob-bio-counter" style="color:var(--muted);font-size:12px;text-align:right;">0 / 1000</div>
     </div>
     <div class="ob-nav-row">
       <button type="button" class="btn" onclick="obBack()">Wstecz</button>
@@ -2496,6 +2497,13 @@ function pushBackTrap() {
   window.history.pushState({ spotigrajTrap: true }, '', window.location.pathname + '#t' + spotigrajTrapCounter);
 }
 // Brak wstępnych pułapek — naturalne wyjście z appki po Back z Discover
+function updateObBioCounter() {
+  const el = document.getElementById('ob-bio');
+  const counter = document.getElementById('ob-bio-counter');
+  if (el && counter) counter.textContent = el.value.length + ' / 1000';
+}
+document.getElementById('ob-bio')?.addEventListener('input', updateObBioCounter);
+
 // Blokada klawisza Backspace i strzałek poza polami tekstowymi
 document.addEventListener('keydown', function(e) {
   const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
@@ -3247,13 +3255,13 @@ async function uploadOnboardingAvatar(input) {
 
 async function saveProfile() {
   clearFieldErrors();
-  const name = document.getElementById('ob-name').value.trim();
+  const name = document.getElementById('ob-name').value.trim().slice(0, 50);
   const role = document.getElementById('ob-role').value;
   const role2 = isPremium() ? (document.getElementById('ob-role2')?.value || '') : '';
   const role3 = isPremium() ? (document.getElementById('ob-role3')?.value || '') : '';
   const roles = [role, role2, role3].filter(r => r);
   const city = document.getElementById('ob-city').value.trim();
-  const bio = document.getElementById('ob-bio').value.trim();
+  const bio = document.getElementById('ob-bio').value.trim().slice(0, 1000);
   const phone = document.getElementById('ob-phone')?.value.trim() || '';
   const genderM = document.getElementById('gender-m')?.classList.contains('selected');
   const genderF = document.getElementById('gender-f')?.classList.contains('selected');
@@ -5069,6 +5077,7 @@ function showEdit() {
     document.getElementById('ob-city').value = currentProfile.city || '';
     if (currentProfile.experience_level) selectExperience(currentProfile.experience_level);
     document.getElementById('ob-bio').value = currentProfile.bio || '';
+    updateObBioCounter();
     if (document.getElementById('ob-phone')) document.getElementById('ob-phone').value = currentProfile.phone || '';
     if (document.getElementById('ob-nationality')) document.getElementById('ob-nationality').value = currentProfile.nationality || '';
     // Przywróć języki
