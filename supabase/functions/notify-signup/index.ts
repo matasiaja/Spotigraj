@@ -2,9 +2,15 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
 const NOTIFY_EMAIL = "info@mattsmok.art";
+const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET");
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+
+  const secret = req.headers.get("x-internal-secret");
+  if (!WEBHOOK_SECRET || !secret || secret !== WEBHOOK_SECRET) {
+    return new Response("Unauthorized", { status: 401 });
+  }
 
   let payload: { record?: { email?: string; created_at?: string } };
   try {
@@ -13,7 +19,7 @@ Deno.serve(async (req: Request) => {
     return new Response("Bad request", { status: 400 });
   }
 
-  const email = payload.record?.email ?? "nieznany email";
+  const email = String(payload.record?.email ?? "nieznany email").slice(0, 254);
   const verifiedAt = payload.record?.created_at ?? new Date().toISOString();
 
   const res = await fetch("https://api.resend.com/emails", {
