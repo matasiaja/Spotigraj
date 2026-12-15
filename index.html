@@ -692,6 +692,7 @@ html, body {
 .msg-ticks { display: inline-flex; align-items: center; font-size: 12px; opacity: 1; }
 .msg-ticks--sent-premium { color: #6B1FA8; }
 .msg-ticks--sent-free { color: #E0B400; }
+.msg-date-sep { align-self: center; font-size: 11px; font-weight: 600; color: var(--muted2); background: var(--navy2); padding: 4px 12px; border-radius: 12px; margin: 4px 0; }
 .chat-input-row {
   display: flex;
   gap: 10px;
@@ -4745,8 +4746,24 @@ async function loadMessages() {
 
   const container = document.getElementById('chat-messages');
   container.innerHTML = '';
+  chatLastDayKey = null;
   (data || []).forEach(m => appendMsg(m, m.sender_id === currentUser.id));
   container.scrollTop = container.scrollHeight;
+}
+
+// Separator dnia nad wiadomościami (styl WhatsApp/Messenger) — klucz dnia w strefie czasowej urządzenia.
+let chatLastDayKey = null;
+function dayKeyOf(date) { return date.getFullYear() + '-' + date.getMonth() + '-' + date.getDate(); }
+function formatChatDateSeparator(date) {
+  const now = new Date();
+  const startOfDay = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+  const diffDays = Math.round((startOfDay(now) - startOfDay(date)) / 86400000);
+  if (diffDays === 0) return 'Dziś';
+  if (diffDays === 1) return 'Wczoraj';
+  if (diffDays > 1 && diffDays < 7) return new Intl.DateTimeFormat('pl-PL', { weekday: 'long' }).format(date);
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const opts = sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' };
+  return new Intl.DateTimeFormat('pl-PL', opts).format(date);
 }
 
 // Wysłano: ptaszek (fioletowy dla Premium / żółty dla darmowych kont — kolor zależy
@@ -4762,10 +4779,19 @@ function renderMsgTicks(m) {
 
 function appendMsg(m, isOwn) {
   const container = document.getElementById('chat-messages');
+  const msgDate = new Date(m.created_at);
+  const msgDayKey = dayKeyOf(msgDate);
+  if (msgDayKey !== chatLastDayKey) {
+    chatLastDayKey = msgDayKey;
+    const sep = document.createElement('div');
+    sep.className = 'msg-date-sep';
+    sep.textContent = formatChatDateSeparator(msgDate);
+    container.appendChild(sep);
+  }
   const d = document.createElement('div');
   d.id = 'msg-' + m.id;
   d.className = 'msg ' + (isOwn ? 'msg-out' : 'msg-in');
-  const time = new Date(m.created_at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  const time = msgDate.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
   d.innerHTML = `${escapeHtml(m.content)}<div class="msg-time"><span class="msg-time-text">${time}</span>${isOwn ? renderMsgTicks(m) : ''}</div>`;
   container.appendChild(d);
   container.scrollTop = container.scrollHeight;
