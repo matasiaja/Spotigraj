@@ -3389,6 +3389,7 @@ function showAuth() {
 }
 
 function showOnboarding() {
+  document.getElementById('loading-screen').style.display = 'none';
   document.getElementById('auth-screen').classList.add('hidden');
   document.getElementById('onboarding').classList.remove('hidden');
   document.getElementById('app').classList.add('hidden');
