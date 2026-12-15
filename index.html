@@ -2282,6 +2282,8 @@ let _svInStartup = true;
 let chatSub = null;
 let activeFilter = 'Wszyscy';
 let discoverQueue = [];
+let discoverPool = []; // pełna posortowana lista kandydatów w pamięci — kolejne porcje po 10 dociągamy stąd bez ponownego zapytania do bazy
+let discoverPoolIndex = 0;
 let activeExpFilter = 'Wszyscy';
 
 const VAPID_PUBLIC_KEY = 'BInweu7qHaVPHr1cn-rQSMAwys0N3aRAyWDjGCNWNLtXLnN4mt_MeBdUQWhO5JzhRDW812yODcUT1Yiurl9_IxA';
@@ -3854,7 +3856,10 @@ async function loadDiscover() {
   if (activeFilter === 'Wokaliści') profiles = profiles.filter(p => p.role && p.role.toLowerCase().includes('wokal'));
   else if (activeFilter === 'Gitarzyści') profiles = profiles.filter(p => p.role && p.role.toLowerCase().includes('gitarz'));
   else if (activeFilter === 'Producenci') profiles = profiles.filter(p => p.role && p.role.toLowerCase().includes('produc'));
-  else if (['Indie','Hip-hop','Rock'].includes(activeFilter)) profiles = profiles.filter(p => (p.genres || []).includes(activeFilter.toLowerCase()));
+  else if (['Indie','Hip-hop','Rock'].includes(activeFilter)) {
+    const f = activeFilter.toLowerCase();
+    profiles = profiles.filter(p => (p.genres || []).some(g => (g || '').toLowerCase() === f));
+  }
 
   if (activeExpFilter !== 'Wszyscy') profiles = profiles.filter(p => p.experience_level === activeExpFilter);
 
@@ -3864,7 +3869,7 @@ async function loadDiscover() {
   const DISCOVER_SCORE_JITTER = 18;
   const scoredProfiles = profiles.map(p => ({ p, score: calcMatch(p) + (Math.random() - 0.5) * DISCOVER_SCORE_JITTER }));
   scoredProfiles.sort((a, b) => b.score - a.score);
-  profiles = scoredProfiles.map(sp => sp.p).slice(0, 10);
+  profiles = scoredProfiles.map(sp => sp.p);
 
   container.innerHTML = '';
 
@@ -3873,13 +3878,30 @@ async function loadDiscover() {
     return;
   }
 
-  discoverQueue = profiles;
+  // Cała posortowana lista zostaje w pamięci (discoverPool) — kolejne porcje po 10 pobieramy
+  // z niej, bez ponownego zapytania do bazy. loadMoreDiscover() przesuwa discoverPoolIndex.
+  discoverPool = profiles;
+  discoverPoolIndex = 0;
+  discoverQueue = discoverPool.slice(0, 10);
+  discoverPoolIndex = discoverQueue.length;
   renderTopCard();
+}
+
+function loadMoreDiscover() {
+  if (discoverPoolIndex >= discoverPool.length) return false;
+  const next = discoverPool.slice(discoverPoolIndex, discoverPoolIndex + 10);
+  discoverPoolIndex += next.length;
+  discoverQueue = discoverQueue.concat(next);
+  return next.length > 0;
 }
 
 function renderTopCard() {
   const container = document.getElementById('cards-container');
   container.innerHTML = '';
+
+  if (!discoverQueue.length && loadMoreDiscover()) {
+    // porcja się skończyła, ale w pamięci czekają kolejne profile — dociągnij i renderuj dalej
+  }
 
   if (!discoverQueue.length) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">🎵</div><p style="font-size:15px;font-weight:600;margin-bottom:8px">Brak nowych muzyków</p><p style="font-size:13px">Zmień filtry lub wróć później gdy dołączą nowi artyści</p></div>`;
@@ -4016,6 +4038,24 @@ function attachSliderHandlers(card, targetId) {
   });
 }
 
+// Role bywają zapisane w różnych formach: pełna para "Gitarzysta/Gitarzystka" (tak zapisuje
+// select przy onboardingu) albo pojedyncza odmiana "Gitarzysta"/"Gitarzystka" (starsze dane,
+// looking_for). Rozbicie "A/B" na warianty i porównanie małymi literami pokrywa oba przypadki
+// i obie formy żeńskie/męskie bez osobnej tabeli odmian.
+function roleNameVariants(role) {
+  if (!role) return [];
+  return role.split('/').map(r => r.trim().toLowerCase()).filter(Boolean);
+}
+
+function roleMatchesAny(role, list) {
+  const variants = roleNameVariants(role);
+  if (!variants.length) return false;
+  return (list || []).some(entry => {
+    const entryVariants = roleNameVariants(entry);
+    return entryVariants.some(v => variants.includes(v));
+  });
+}
+
 function calcMatch(p) {
   if (!currentProfile) return 75;
   let score = 30;
@@ -4033,11 +4073,15 @@ function calcMatch(p) {
   const genreSimilarity = genreUnionSize > 0 ? commonGenres.length / genreUnionSize : 0;
   score += Math.round(genreSimilarity * 30);
 
-  // Czy on/ona jest tym kogo ja szukam? (25 pkt)
-  if (myLookingFor.includes(p.role)) score += 25;
+  // Czy on/ona jest tym kogo ja szukam? (25 pkt) — sprawdzamy wszystkie jego role (pole roles),
+  // nie tylko główną, i dopasowujemy niezależnie od formy zapisu (patrz roleMatchesAny wyżej).
+  const theirRoles = (p.roles && p.roles.length) ? p.roles : [p.role];
+  if (theirRoles.some(r => roleMatchesAny(r, myLookingFor))) score += 25;
 
-  // Czy ja jestem tym kogo on/ona szuka? (25 pkt) — to jest klucz!
-  if (theirLookingFor.includes(currentProfile.role)) score += 25;
+  // Czy ja jestem tym kogo on/ona szuka? (25 pkt) — to jest klucz! Analogicznie uwzględniamy
+  // wszystkie moje role.
+  const myRoles = (currentProfile.roles && currentProfile.roles.length) ? currentProfile.roles : [currentProfile.role];
+  if (myRoles.some(r => roleMatchesAny(r, theirLookingFor))) score += 25;
 
   // Wspólne miasto (10 pkt)
   if (currentProfile.city && p.city && currentProfile.city.toLowerCase() === p.city.toLowerCase()) score += 10;
