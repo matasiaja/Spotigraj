@@ -3492,8 +3492,8 @@ async function updateMatchDot() {
   const dot = document.getElementById('match-dot');
   if (!dot || !currentUser) return;
 
-  const stored = localStorage.getItem('lastMsgVisit_' + currentUser.id);
-  const since = stored ? new Date(parseInt(stored)).toISOString() : new Date(0).toISOString();
+  const { data: visit } = await sb.from('messages_visits').select('visited_at').eq('user_id', currentUser.id).maybeSingle();
+  const since = visit?.visited_at || new Date(0).toISOString();
 
   // Lajki skierowane DO mnie, nowsze niż ostatnia wizyta na Wiadomościach
   const { data: inbound } = await sb.from('matches')
@@ -3770,8 +3770,9 @@ function _applyScreen(screen, anchor) {
   if (navBtn) navBtn.classList.add('active');
   try { localStorage.setItem('lastScreen', screen); } catch(e) {}
   if (screen === 'messages') {
-    try { localStorage.setItem('lastMsgVisit_' + (currentUser?.id || ''), String(Date.now())); } catch(e) {}
-    updateMatchDot();
+    if (currentUser) {
+      sb.rpc('mark_messages_visited').then(() => updateMatchDot()).catch(() => updateMatchDot());
+    }
     loadConversations();
   }
   if (screen === 'profile') loadMyProfile();
