@@ -7,12 +7,24 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 const IP_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const ALLOWED_ORIGINS = [
+  "https://spotigraj.app",
+  "https://www.spotigraj.app",
+  "https://localhost",      // Capacitor Android (androidScheme: https)
+  "capacitor://localhost",  // Capacitor iOS
+];
 
-const json = (body: unknown, status = 200) =>
+function corsFor(req: Request) {
+  const origin = req.headers.get("Origin") ?? "";
+  return {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(origin) ? origin : "https://spotigraj.app",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+}
+
+const json = (body: unknown, status: number, corsHeaders: Record<string, string>) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -30,29 +42,31 @@ function extractClientIp(req: Request): string {
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = corsFor(req);
+
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405, corsHeaders);
 
   // 1. Uwierzytelnienie: kto woła? JWT jest źródłem prawdy dla new_user_id,
   //    nie ufamy w tym zakresie samemu body (ktoś mógłby podstawić cudze id).
   const authHeader = req.headers.get("Authorization") ?? "";
-  if (!authHeader) return json({ error: "Brak autoryzacji" }, 401);
+  if (!authHeader) return json({ error: "Brak autoryzacji" }, 401, corsHeaders);
 
   const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     global: { headers: { Authorization: authHeader } },
   });
   const { data: userData, error: userErr } = await userClient.auth.getUser();
-  if (userErr || !userData?.user) return json({ error: "Nieprawidłowa sesja" }, 401);
+  if (userErr || !userData?.user) return json({ error: "Nieprawidłowa sesja" }, 401, corsHeaders);
   const newUserId = userData.user.id;
 
   let body: { short_id?: string; new_user_id?: string };
   try {
     body = await req.json();
   } catch {
-    return json({ error: "Nieprawidłowe dane wejściowe" }, 400);
+    return json({ error: "Nieprawidłowe dane wejściowe" }, 400, corsHeaders);
   }
   const shortId = typeof body?.short_id === "string" ? body.short_id.trim() : "";
-  if (!shortId) return json({ error: "Brak short_id" }, 400);
+  if (!shortId) return json({ error: "Brak short_id" }, 400, corsHeaders);
 
   if (body.new_user_id && body.new_user_id !== newUserId) {
     console.warn(`resolve-referral: new_user_id z body (${body.new_user_id}) != JWT (${newUserId}), używam JWT`);
@@ -70,17 +84,17 @@ Deno.serve(async (req: Request) => {
 
   if (linkErr) {
     console.error("resolve-referral: błąd odczytu referral_links:", linkErr);
-    return json({ success: true, outcome: "error", message: "Błąd odczytu linku polecającego." });
+    return json({ success: true, outcome: "error", message: "Błąd odczytu linku polecającego." }, 200, corsHeaders);
   }
   if (!link) {
-    return json({ success: true, outcome: "no_such_link", message: "Nie znaleziono linku polecającego — pomijam." });
+    return json({ success: true, outcome: "no_such_link", message: "Nie znaleziono linku polecającego — pomijam." }, 200, corsHeaders);
   }
 
   const referrerId = link.referrer_id as string;
 
   // 3. Samo-polecenie — czytelny komunikat zamiast surowego błędu z CHECK w bazie.
   if (referrerId === newUserId) {
-    return json({ success: true, outcome: "self_referral", message: "Nie można polecić samego siebie — pomijam." });
+    return json({ success: true, outcome: "self_referral", message: "Nie można polecić samego siebie — pomijam." }, 200, corsHeaders);
   }
 
   // 4. Idempotentność — user już ma przypisany referral (np. funkcja wywołana dwa razy).
@@ -91,7 +105,7 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
 
   if (existingReferral) {
-    return json({ success: true, outcome: "already_referred", message: "Ten użytkownik ma już przypisany referral." });
+    return json({ success: true, outcome: "already_referred", message: "Ten użytkownik ma już przypisany referral." }, 200, corsHeaders);
   }
 
   // 5. Anty-fraud: ten sam ip_hash w ostatnich 24h -> pomiń przypisanie referrala,
@@ -114,7 +128,7 @@ Deno.serve(async (req: Request) => {
         success: true,
         outcome: "ip_limit_reached",
         message: "Osiągnięto limit rejestracji z tego adresu IP w ciągu 24h — pomijam przypisanie referrala.",
-      });
+      }, 200, corsHeaders);
     }
   }
 
@@ -133,10 +147,10 @@ Deno.serve(async (req: Request) => {
   if (insertErr) {
     // 23505 = unique_violation na referred_user_id — równoległe wywołanie już wstawiło wiersz.
     if (insertErr.code === "23505") {
-      return json({ success: true, outcome: "already_referred", message: "Referral już istnieje (równoległe wywołanie)." });
+      return json({ success: true, outcome: "already_referred", message: "Referral już istnieje (równoległe wywołanie)." }, 200, corsHeaders);
     }
     console.error("resolve-referral: błąd zapisu referrala:", insertErr);
-    return json({ success: true, outcome: "error", message: "Nie udało się zapisać referrala." });
+    return json({ success: true, outcome: "error", message: "Nie udało się zapisać referrala." }, 200, corsHeaders);
   }
 
   // 7. click_count — tylko do trackingu, best-effort, nie wpływa na wynik funkcji.
@@ -152,5 +166,5 @@ Deno.serve(async (req: Request) => {
     .upsert({ user_id: referrerId }, { onConflict: "user_id", ignoreDuplicates: true });
   if (creditsErr) console.error("resolve-referral: błąd upsertu referral_credits:", creditsErr);
 
-  return json({ success: true, outcome: "assigned", message: "Referral przypisany.", referrer_id: referrerId });
+  return json({ success: true, outcome: "assigned", message: "Referral przypisany.", referrer_id: referrerId }, 200, corsHeaders);
 });
