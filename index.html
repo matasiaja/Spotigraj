@@ -4061,7 +4061,7 @@ function buildCard(p) {
 
   const avatarUrl = safeAvatarUrl(p);
   const avatarStyle = avatarUrl
-    ? `background-image:url("${escapeHtml(avatarUrl)}");background-size:cover;background-position:center;color:transparent`
+    ? `background-image:url('${escapeHtml(avatarUrl)}');background-size:cover;background-position:center;color:transparent`
     : `background:${safeHexColor(p.avatar_color)}20;color:${safeHexColor(p.avatar_color)}`;
   const avatarContent = avatarUrl ? '' : initials;
 
@@ -4608,7 +4608,7 @@ async function loadConversations() {
     row.dataset.uid = p.id;
     const avatarUrl2 = safeAvatarUrl(p);
     const avatarStyle2 = avatarUrl2
-      ? `background-image:url("${escapeHtml(avatarUrl2)}");background-size:cover;background-position:center;color:transparent`
+      ? `background-image:url('${escapeHtml(avatarUrl2)}');background-size:cover;background-position:center;color:transparent`
       : `background:${safeHexColor(p.avatar_color)}20;color:${safeHexColor(p.avatar_color)}`;
     const avatarContent2 = avatarUrl2 ? '' : initials;
     const unread = _unreadCounts[p.id] || 0;
