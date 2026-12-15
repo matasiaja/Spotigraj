@@ -4709,6 +4709,21 @@ async function loadConversations() {
 }
 
 // ── CHAT ──────────────────────────────────────────────────────────
+function isChatActuallyVisible() {
+  return document.visibilityState === 'visible'
+    && (typeof document.hasFocus !== 'function' || document.hasFocus())
+    && document.getElementById('chat-screen')?.classList.contains('active')
+    && !!chatWith;
+}
+async function markOpenChatAsRead() {
+  if (!currentUser || !chatWith || !isChatActuallyVisible()) return;
+  await sb.from('messages').update({ delivered: true, read: true })
+    .eq('sender_id', chatWith).eq('receiver_id', currentUser.id).eq('read', false);
+  refreshUnreadCounts();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') markOpenChatAsRead(); });
+window.addEventListener('focus', () => { markOpenChatAsRead(); });
+
 async function openChat(userId) {
   window.history.pushState({ overlay: 'chat', chatWith: userId }, '', '/#messages/chat/' + userId);
   chatWith = userId;
@@ -4761,17 +4776,20 @@ async function _openChatBody(userId) {
 
   await loadMessages();
 
-  // Oznacz wiadomości od tego usera jako przeczytane
-  await sb.from('messages').update({ delivered: true, read: true }).eq('sender_id', userId).eq('receiver_id', currentUser.id).eq('read', false);
-  refreshUnreadCounts();
+  // Wiadomości od tego usera: zawsze oznacz jako dostarczone, a jako przeczytane
+  // tylko jeśli czat jest faktycznie widoczny i aktywny (ekran nie wygaszony, karta/okno na pierwszym planie).
+  await sb.from('messages').update({ delivered: true }).eq('sender_id', userId).eq('receiver_id', currentUser.id).eq('delivered', false);
+  await markOpenChatAsRead();
 
   if (chatSub) chatSub.unsubscribe();
   chatSub = sb.channel('chat-' + [currentUser.id, userId].sort().join('-'))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, payload => {
       if ((payload.new.sender_id === userId && payload.new.receiver_id === currentUser.id)) {
         appendMsg(payload.new, false);
-        // Czat jest otwarty z tym userem — oznacz od razu jako dostarczone i przeczytane
-        sb.from('messages').update({ delivered: true, read: true }).eq('id', payload.new.id).then(() => refreshUnreadCounts());
+        // Czat jest otwarty z tym userem — oznacz od razu jako dostarczone, a jako przeczytane
+        // tylko gdy ekran jest faktycznie widoczny i aktywny.
+        const update = isChatActuallyVisible() ? { delivered: true, read: true } : { delivered: true };
+        sb.from('messages').update(update).eq('id', payload.new.id).then(() => refreshUnreadCounts());
       }
     })
     // Wiadomości, które JA wysłałem do tego rozmówcy — aktualizuj haczyki na żywo,
