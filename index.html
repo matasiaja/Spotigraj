@@ -1358,10 +1358,10 @@ body.premium-mode #looking-for-grid .selected-preview { color: var(--purple-acce
     <div class="onboard-sub">Doświadczenie i dostępność</div>
     <div class="field">
       <label>Poziom zaawansowania *</label>
-      <div style="display:flex;gap:8px;margin-top:4px">
-        <button type="button" class="status-btn" id="exp-amator" data-exp="amator" onclick="selectExperience('amator')" style="flex:1">Amator</button>
-        <button type="button" class="status-btn" id="exp-sredni" data-exp="sredniozaawansowany" onclick="selectExperience('sredniozaawansowany')" style="flex:1">Średniozaaw.</button>
-        <button type="button" class="status-btn" id="exp-pro" data-exp="profesjonalista" onclick="selectExperience('profesjonalista')" style="flex:1">Profesjonalista</button>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
+        <button type="button" class="status-btn" id="exp-amator" data-exp="amator" onclick="selectExperience('amator')" style="flex:1 1 auto;min-width:0;white-space:nowrap;padding-left:10px;padding-right:10px">Amator</button>
+        <button type="button" class="status-btn" id="exp-sredni" data-exp="sredniozaawansowany" onclick="selectExperience('sredniozaawansowany')" style="flex:1 1 auto;min-width:0;white-space:nowrap;padding-left:10px;padding-right:10px">Średniozaaw.</button>
+        <button type="button" class="status-btn" id="exp-pro" data-exp="profesjonalista" onclick="selectExperience('profesjonalista')" style="flex:1 1 auto;min-width:0;white-space:nowrap;padding-left:10px;padding-right:10px">Profesjonalista</button>
       </div>
     </div>
     <div class="field"><label>Miasto</label><input type="text" id="ob-city" placeholder="np. Warszawa"></div>
