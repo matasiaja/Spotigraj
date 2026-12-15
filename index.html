@@ -3303,6 +3303,12 @@ async function saveProfile() {
 
   const color = currentProfile?.avatar_color || COLORS[Math.floor(Math.random() * COLORS.length)];
 
+  // phone NIE wchodzi do upsert — PostgREST tłumaczy upsert na
+  // INSERT ... ON CONFLICT DO UPDATE SET ... = EXCLUDED...., co wymaga
+  // uprawnienia SELECT na KAŻDEJ kolumnie w payloadzie (żeby zbudować
+  // EXCLUDED.*). Po ETAPIE 2 (revoke select on profiles) phone nie ma już
+  // tego uprawnienia, więc upsert z phone w środku kończy się 42501.
+  // Zwykły update() na samym phone nie ma tego problemu.
   const { error } = await sb.from('profiles').upsert({
     id: currentUser.id,
     full_name: name,
@@ -3311,7 +3317,6 @@ async function saveProfile() {
     looking_for: lookingFor,
     avatar_color: color,
     avatar_url: obAvatarPath || currentProfile?.avatar_url || null,
-    phone: phone,
     status: status,
     vacation_until: vacationUntil || null,
     stand_by: standBy,
@@ -3322,6 +3327,9 @@ async function saveProfile() {
   });
 
   if (error) return setErr('ob-err', 'Błąd zapisu: ' + (error.message || JSON.stringify(error)));
+
+  const { error: phoneError } = await sb.from('profiles').update({ phone: phone }).eq('id', currentUser.id);
+  if (phoneError) return setErr('ob-err', 'Błąd zapisu: ' + (phoneError.message || JSON.stringify(phoneError)));
 
   // Zapisz imię też w user_metadata — dzięki temu jest widoczne w Supabase Dashboard, Authentication > Users
   sb.auth.updateUser({ data: { display_name: name } }).catch(() => {});
