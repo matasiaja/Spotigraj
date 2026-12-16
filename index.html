@@ -2232,6 +2232,7 @@ if (typeof supabase === 'undefined'){
   throw new Error('Biblioteka Supabase nie została załadowana');
 }
 
+let _passwordRecovery = new URLSearchParams(window.location.hash.substring(1)).get('type') === 'recovery';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {
     storage: customStorage,
@@ -2443,17 +2444,21 @@ async function resolveReferralIfPending(session) {
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
+function showNewPasswordForm() {
+  document.getElementById('loading-screen').style.display = 'none';
+  document.getElementById('login-form').classList.add('hidden');
+  document.getElementById('register-form').classList.add('hidden');
+  document.getElementById('reset-form').classList.add('hidden');
+  document.getElementById('new-password-form').classList.remove('hidden');
+  document.querySelectorAll('.auth-tabs').forEach(t => t.style.display = 'none');
+}
+
 async function initApp() {
   buildGenresGrid();
 
   const hashParams = new URLSearchParams(window.location.hash.substring(1));
-  if (hashParams.get('type') === 'recovery') {
-    document.getElementById('loading-screen').style.display = 'none';
-    document.getElementById('login-form').classList.add('hidden');
-    document.getElementById('register-form').classList.add('hidden');
-    document.getElementById('reset-form').classList.add('hidden');
-    document.getElementById('new-password-form').classList.remove('hidden');
-    document.querySelectorAll('.auth-tabs').forEach(t => t.style.display = 'none');
+  if (_passwordRecovery) {
+    showNewPasswordForm();
     return;
   }
 
@@ -2534,6 +2539,16 @@ if (document.readyState === 'loading') {
 }
 
 sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'PASSWORD_RECOVERY') {
+    _passwordRecovery = true;
+    if (session) currentUser = session.user;
+    setTimeout(showNewPasswordForm, 0);
+    return;
+  }
+  if (_passwordRecovery && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') && session) {
+    currentUser = session.user;
+    return;
+  }
   if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') && session) {
     currentUser = session.user;
     if (!currentProfile) setTimeout(() => { loadProfile(); }, 0);
@@ -2732,6 +2747,7 @@ async function updatePassword() {
   const { error } = await sb.auth.updateUser({ password: pass });
   if (error) setErr('auth-err', 'Błąd: ' + error.message);
   else {
+    _passwordRecovery = false;
     setErr('auth-err', '✓ Hasło zmienione! Logowanie za chwilę...');
     setTimeout(() => { window.location.href = window.location.origin; }, 1500);
   }
