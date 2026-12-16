@@ -5,7 +5,7 @@
 select cron.schedule(
   'send-profile-reminder-daily',
   '0 18 * * *',
-  $
+  $$
   select net.http_post(
     url := 'https://xjwbofgfdwivomvlppfm.supabase.co/functions/v1/send-profile-reminder',
     headers := jsonb_build_object(
@@ -17,5 +17,5 @@ select cron.schedule(
     body := '{"mode":"send","confirm":"WYSLIJ"}'::jsonb,
     timeout_milliseconds := 60000
   );
-  $
+  $$
 );
