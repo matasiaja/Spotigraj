@@ -34,6 +34,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
+  min-height: 100vh;
 }
 .card {
   width: 100%;
@@ -151,6 +152,7 @@ body {
         if (text) {
           message.textContent = text;
           btn.style.display = "none";
+          heading.style.display = "none";
         } else {
           message.textContent = "Coś poszło nie tak. Spróbuj ponownie za chwilę.";
           btn.disabled = false;
