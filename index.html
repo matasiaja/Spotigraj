@@ -3085,6 +3085,7 @@ function selectGender(gender) {
     else btn.textContent = 'Gotowe — szukaj muzyków!';
   }
   applyGenderToRoleOptions(gender);
+  applyGenderToExperienceButtons(gender);
 }
 
 // Podmienia widoczny tekst I value opcji ról (np. "Trębacz/Trębaczka") na formę zgodną z płcią.
@@ -3394,6 +3395,7 @@ function showOnboarding() {
   document.getElementById('onboarding').classList.remove('hidden');
   document.getElementById('app').classList.add('hidden');
   obAvatarPath = null;
+  applyGenderToExperienceButtons(null);
   obGoToStep(1);
 }
 
@@ -5105,6 +5107,7 @@ function showEdit() {
     // Zastosuj płeć do opcji ról PRZED ustawieniem wartości — inaczej select nie znajdzie dopasowania
     // dla zapisanej w bazie odmienionej formy (np. "Trębaczka"), bo opcje wciąż mają pełny tekst "Trębacz/Trębaczka"
     if (currentProfile.gender) selectGender(currentProfile.gender);
+    else applyGenderToExperienceButtons(null);
     document.getElementById('ob-role').value = currentProfile.role || '';
     if (isPremium() && currentProfile.roles) {
       const r = currentProfile.roles;
@@ -5493,6 +5496,18 @@ const EXPERIENCE_LABELS_GENDERED = {
   sredniozaawansowany: { m: 'Średniozaawansowany', f: 'Średniozaawansowana' },
   profesjonalista: { m: 'Profesjonalista', f: 'Profesjonalistka' },
 };
+
+// Podmienia widoczny tekst przycisków poziomu zaawansowania na formę zgodną z płcią (lub neutralną, gdy płeć niewybrana).
+function applyGenderToExperienceButtons(gender) {
+  const map = { 'exp-amator': 'amator', 'exp-sredni': 'sredniozaawansowany', 'exp-pro': 'profesjonalista' };
+  const neutral = { amator: 'Amator/ka', sredniozaawansowany: 'Średniozaawansowany/a', profesjonalista: 'Profesjonalista/ka' };
+  Object.entries(map).forEach(([id, key]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    const entry = EXPERIENCE_LABELS_GENDERED[key];
+    btn.textContent = gender === 'female' ? entry.f : gender === 'male' ? entry.m : neutral[key];
+  });
+}
 
 function getDefaultBio(profile) {
   const isFemale = profile.gender === 'female';
