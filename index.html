@@ -2377,10 +2377,7 @@ async function registerPushSubscription(silent = false) {
   const p256dh = btoa(Array.from(new Uint8Array(key),  c => String.fromCharCode(c)).join(''));
   const authB64= btoa(Array.from(new Uint8Array(auth), c => String.fromCharCode(c)).join(''));
 
-  const { error } = await sb.from('push_subscriptions').upsert(
-    { user_id: currentUser.id, endpoint: sub.endpoint, p256dh, auth: authB64 },
-    { onConflict: 'endpoint' }
-  );
+  const { error } = await sb.rpc('claim_push_subscription', { p_endpoint: sub.endpoint, p_p256dh: p256dh, p_auth: authB64 });
   if (error) {
     if (!silent) showToast('Błąd zapisu subskrypcji push: ' + error.message, true);
     return;
@@ -2976,6 +2973,21 @@ function closeExternalPage() {
 }
 
 async function logout() {
+  try {
+    if ('serviceWorker' in navigator && 'PushManager' in window && currentUser) {
+      await Promise.race([
+        (async () => {
+          const reg = await navigator.serviceWorker.ready;
+          const sub = await reg.pushManager.getSubscription();
+          if (sub) {
+            const { error } = await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+            if (error) console.warn('Push sub delete on logout error:', error);
+          }
+        })(),
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ]);
+    }
+  } catch (e) { console.warn('Push cleanup on logout error:', e); }
   try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { console.warn('signOut error:', e); }
   // Zawsze wyczyść lokalną sesję, nawet jeśli serwer zwrócił błąd (np. 403 session_not_found)
   try {
