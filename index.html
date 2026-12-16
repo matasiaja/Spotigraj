@@ -2236,6 +2236,11 @@ if (typeof supabase === 'undefined'){
   throw new Error('Biblioteka Supabase nie została załadowana');
 }
 
+const _authLinkError = (() => {
+  const h = new URLSearchParams(window.location.hash.substring(1));
+  const q = new URLSearchParams(window.location.search);
+  return h.get('error_code') || h.get('error') || q.get('error_code') || q.get('error') || null;
+})();
 let _passwordRecovery = new URLSearchParams(window.location.hash.substring(1)).get('type') === 'recovery';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {
@@ -2458,6 +2463,12 @@ function showNewPasswordForm() {
 }
 
 async function initApp() {
+  if (_authLinkError) {
+    window.history.replaceState({}, '', '/');
+    setErr('auth-err', 'Link z maila wygasł lub został już użyty. Jeśli resetujesz hasło, poproś o nowy link.');
+    setTimeout(() => showToast('Link wygasł lub został już użyty', true, 6000), 1200);
+  }
+
   buildGenresGrid();
 
   const hashParams = new URLSearchParams(window.location.hash.substring(1));
