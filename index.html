@@ -1532,6 +1532,10 @@ body.premium-mode #looking-for-grid .selected-preview { color: var(--purple-acce
           <div class="stat"><div class="stat-n" id="stat-mutual">0</div><div class="stat-l">wzajemnych</div></div>
         </div>
       </div>
+      <div class="profile-section" id="prof-exp-section" style="display:none">
+        <div class="section-label">Poziom</div>
+        <div id="prof-exp" style="font-size:14px;color:var(--muted2)"></div>
+      </div>
       <div class="profile-section">
         <div class="section-label">O mnie</div>
         <div id="prof-bio" style="font-size:14px;color:var(--muted2);line-height:1.6"></div>
@@ -5050,6 +5054,13 @@ async function loadMyProfile() {
   const allRoles = (p.roles && p.roles.length) ? p.roles.filter(r => r) : [p.role].filter(r => r);
   document.getElementById('prof-role').textContent = allRoles.map(r => getGenderedRole(r, p.gender)).join(' / ') + (p.city ? ' · ' + p.city : '');
   document.getElementById('prof-bio').textContent = p.bio || 'Dodaj bio w edycji profilu.';
+  const myExpEntry = EXPERIENCE_LABELS_GENDERED[p.experience_level];
+  const myExpLabel = myExpEntry ? (p.gender === 'female' ? myExpEntry.f : myExpEntry.m) : '';
+  const expSection = document.getElementById('prof-exp-section');
+  if (expSection) {
+    expSection.style.display = myExpLabel ? 'block' : 'none';
+    document.getElementById('prof-exp').textContent = myExpLabel;
+  }
   const genres = document.getElementById('prof-genres');
   genres.innerHTML = (p.genres || []).map(g => `<span class="tag">${escapeHtml(g)}</span>`).join('');
   const looking = document.getElementById('prof-looking');
