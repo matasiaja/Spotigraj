@@ -46,16 +46,14 @@ async function sendEmail(to: string) {
   }
 }
 
-async function getMissingProfileEmails(admin: ReturnType<typeof createClient>) {
-  const { data: profileRows, error: profilesError } = await admin
-    .from("profiles")
-    .select("id");
-  if (profilesError) throw profilesError;
+const CUTOFF = new Date("2026-12-16T00:00:00Z");
+const DELAY_DAYS = 3;
 
-  const profileIds = new Set((profileRows ?? []).map((row: { id: string }) => row.id));
+async function getCandidates(admin: ReturnType<typeof createClient>) {
   const excluded = new Set(EXCLUDED_EMAILS.map((e) => e.toLowerCase().trim()));
+  const maxConfirmedAt = new Date(Date.now() - DELAY_DAYS * 24 * 60 * 60 * 1000);
 
-  const emails: string[] = [];
+  const candidates: { id: string; email: string }[] = [];
   let page = 1;
   const perPage = 1000;
 
@@ -65,19 +63,39 @@ async function getMissingProfileEmails(admin: ReturnType<typeof createClient>) {
 
     const users = data?.users ?? [];
     for (const user of users) {
-      if (!user.email_confirmed_at) continue;
-      if (profileIds.has(user.id)) continue;
       if (!user.email) continue;
+      if (!user.email_confirmed_at) continue;
+      const confirmedAt = new Date(user.email_confirmed_at);
+      if (confirmedAt < CUTOFF) continue;
+      if (confirmedAt > maxConfirmedAt) continue;
       const normalized = user.email.toLowerCase().trim();
       if (excluded.has(normalized)) continue;
-      emails.push(user.email);
+      candidates.push({ id: user.id, email: user.email });
     }
 
     if (users.length < perPage) break;
     page += 1;
   }
 
-  return emails;
+  if (candidates.length === 0) return candidates;
+
+  const ids = candidates.map((c) => c.id);
+
+  const { data: profileRows, error: profilesError } = await admin
+    .from("profiles")
+    .select("id")
+    .in("id", ids);
+  if (profilesError) throw profilesError;
+  const profileIds = new Set((profileRows ?? []).map((row: { id: string }) => row.id));
+
+  const { data: reminderRows, error: remindersError } = await admin
+    .from("profile_reminders")
+    .select("user_id")
+    .in("user_id", ids);
+  if (remindersError) throw remindersError;
+  const reminderIds = new Set((reminderRows ?? []).map((row: { user_id: string }) => row.user_id));
+
+  return candidates.filter((c) => !profileIds.has(c.id) && !reminderIds.has(c.id));
 }
 
 Deno.serve(async (req: Request) => {
@@ -119,9 +137,9 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  let emails: string[];
+  let candidates: { id: string; email: string }[];
   try {
-    emails = await getMissingProfileEmails(admin);
+    candidates = await getCandidates(admin);
   } catch (err) {
     console.error("Query error:", err);
     return new Response(JSON.stringify({ error: String(err) }), {
@@ -131,6 +149,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (mode === "dry_run") {
+    const emails = candidates.map((c) => c.email);
     return new Response(JSON.stringify({ count: emails.length, emails }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -145,17 +164,35 @@ Deno.serve(async (req: Request) => {
   const sent: string[] = [];
   const failed: { email: string; error: string }[] = [];
 
-  for (let i = 0; i < emails.length; i++) {
-    const email = emails[i];
-    try {
-      await sendEmail(email);
-      sent.push(email);
-    } catch (err) {
-      console.error(`Resend error for ${email}:`, err);
-      failed.push({ email, error: String(err) });
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const { data: inserted, error: insertError } = await admin
+      .from("profile_reminders")
+      .upsert({ user_id: candidate.id }, { onConflict: "user_id", ignoreDuplicates: true })
+      .select();
+
+    if (insertError) {
+      console.error(`Reservation error for ${candidate.email}:`, insertError);
+      failed.push({ email: candidate.email, error: String(insertError) });
+      if (i < candidates.length - 1) await sleep(600);
+      continue;
     }
 
-    if (i < emails.length - 1) {
+    if (!inserted || inserted.length === 0) {
+      if (i < candidates.length - 1) await sleep(600);
+      continue;
+    }
+
+    try {
+      await sendEmail(candidate.email);
+      sent.push(candidate.email);
+    } catch (err) {
+      console.error(`Resend error for ${candidate.email}:`, err);
+      failed.push({ email: candidate.email, error: String(err) });
+      await admin.from("profile_reminders").delete().eq("user_id", candidate.id);
+    }
+
+    if (i < candidates.length - 1) {
       await sleep(600);
     }
   }
