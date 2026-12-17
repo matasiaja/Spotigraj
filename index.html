@@ -3924,6 +3924,18 @@ function buildExpFilters() {
   });
 }
 
+// Kara dostępności dla sortowania kolejki Discover — nieaktywne/urlopowe profile mogą się pojawić,
+// ale niżej niż ktoś równie dopasowany i dostępny. Urlop z datą powrotu w przeszłości traktujemy
+// jak "dostępny" (brak kary), bo to po prostu nieaktualne pole.
+function availabilityPenalty(p) {
+  if (p.status === 'unavailable') return -25;
+  if (p.status === 'vacation') {
+    const today = new Date().toISOString().slice(0, 10);
+    if (!p.vacation_until || p.vacation_until >= today) return -15;
+  }
+  return 0;
+}
+
 async function loadDiscover() {
   if (!currentProfile) return;
   const container = document.getElementById('cards-container');
@@ -3934,7 +3946,7 @@ async function loadDiscover() {
   // Get already swiped + profiles równolegle
   const [{ data: swiped }, { data: allProfiles }] = await Promise.all([
     sb.from('matches').select('target_id').eq('user_id', currentUser.id),
-    sb.from('profiles').select(PROFILE_COLUMNS).limit(100)
+    sb.from('profiles').select(PROFILE_COLUMNS).order('created_at', { ascending: false }).limit(500)
   ]);
   const swipedIds = new Set((swiped || []).map(s => s.target_id));
   swipedIds.add(currentUser.id);
@@ -3946,8 +3958,15 @@ async function loadDiscover() {
   else if (activeFilter === 'Gitarzyści') profiles = profiles.filter(p => p.role && p.role.toLowerCase().includes('gitarz'));
   else if (activeFilter === 'Producenci') profiles = profiles.filter(p => p.role && p.role.toLowerCase().includes('produc'));
   else if (['Indie','Hip-hop','Rock'].includes(activeFilter)) {
-    const f = activeFilter.toLowerCase();
-    profiles = profiles.filter(p => (p.genres || []).some(g => (g || '').toLowerCase() === f));
+    // Filtrujemy po rodzinie gatunków, nie po dokładnej nazwie — ktoś z "Rock Indie" albo "Grunge"
+    // powinien trafić do filtra "Rock", nawet jeśli nie ma gatunku o nazwie dokładnie "Rock".
+    const familyByFilter = { 'Rock': 'Rock', 'Hip-hop': 'Hip-Hop i Rap', 'Indie': 'Alternatywna i Indie' };
+    const wantedFamily = familyByFilter[activeFilter];
+    profiles = profiles.filter(p => (p.genres || []).some(g => {
+      if (genreFamily(g) === wantedFamily) return true;
+      if (activeFilter === 'Indie') return (g || '').toLowerCase().includes('indie');
+      return false;
+    }));
   }
 
   if (activeExpFilter !== 'Wszyscy') profiles = profiles.filter(p => p.experience_level === activeExpFilter);
@@ -3955,8 +3974,9 @@ async function loadDiscover() {
   // Kolejka sortowana wg calcMatch (gatunki, wzajemność ról, miasto) — dotąd ten sam wzór liczył tylko etykietkę % na karcie, nie kolejność.
   // Jitter na wyniku (nie na wyświetlanym %) zapobiega identycznej kolejce przy każdym odświeżeniu — bez niego słabsze
   // dopasowania nigdy nie weszłyby do top 10, bo ranking byłby w 100% deterministyczny.
+  // Kara dostępności wpływa tylko na kolejność w kolejce, nigdy na wyświetlane na karcie %.
   const DISCOVER_SCORE_JITTER = 18;
-  const scoredProfiles = profiles.map(p => ({ p, score: calcMatch(p) + (Math.random() - 0.5) * DISCOVER_SCORE_JITTER }));
+  const scoredProfiles = profiles.map(p => ({ p, score: calcMatch(p) + availabilityPenalty(p) + (Math.random() - 0.5) * DISCOVER_SCORE_JITTER }));
   scoredProfiles.sort((a, b) => b.score - a.score);
   profiles = scoredProfiles.map(sp => sp.p);
 
@@ -4145,35 +4165,73 @@ function roleMatchesAny(role, list) {
   });
 }
 
+// Mapa gatunek (lowercase) → etykieta rodziny z GENRE_SECTIONS, budowana raz przy pierwszym
+// użyciu (nie przy każdym calcMatch) — GENRE_SECTIONS się nie zmienia w trakcie działania appki.
+let _genreFamilyMap = null;
+function genreFamily(g) {
+  if (!g) return null;
+  if (!_genreFamilyMap) {
+    _genreFamilyMap = new Map();
+    GENRE_SECTIONS.forEach(section => {
+      section.items.forEach(item => _genreFamilyMap.set(item.toLowerCase(), section.label));
+    });
+  }
+  return _genreFamilyMap.get(g.toLowerCase()) || null;
+}
+
 function calcMatch(p) {
   if (!currentProfile) return 75;
-  let score = 30;
+  let score = 20;
   const myGenres = currentProfile.genres || [];
   const myLookingFor = currentProfile.looking_for || [];
   const theirGenres = p.genres || [];
   const theirLookingFor = p.looking_for || [];
 
-  // Gatunki wspólne — podobieństwo Jaccarda (część wspólna / suma unikalnych), do 30 pkt.
-  // Nie surowa liczba wspólnych gatunków: przy koncie z bardzo długą listą (np. ktoś zaznaczył
-  // większość katalogu przy onboardingu) surowa liczba trafiała w limit z prawie każdym kandydatem,
-  // więc sygnał tracił sens akurat dla tych profili — Jaccard normalizuje go względem rozmiaru list.
+  // Gatunki (do 30 pkt). Sam Jaccard (część wspólna / suma unikalnych) karze długie listy gatunków:
+  // ktoś z kontem zaznaczającym większość katalogu przy onboardingu prawie zawsze ląduje z niskim
+  // wynikiem, bo mianownik (suma unikalnych) rośnie szybciej niż część wspólna. Dlatego mieszamy go
+  // z "overlap" (część wspólna / mniejsza z list) — to mówi "jak duża część krótszej listy się pokrywa",
+  // niezależnie od tego, jak długa jest druga lista. Overlap waży więcej (0.7), Jaccard tylko koryguje (0.3).
   const commonGenres = myGenres.filter(g => theirGenres.includes(g));
   const genreUnionSize = new Set([...myGenres, ...theirGenres]).size;
-  const genreSimilarity = genreUnionSize > 0 ? commonGenres.length / genreUnionSize : 0;
-  score += Math.round(genreSimilarity * 30);
+  const jaccard = genreUnionSize > 0 ? commonGenres.length / genreUnionSize : 0;
+  const minGenreListLen = Math.min(myGenres.length, theirGenres.length);
+  const overlap = minGenreListLen > 0 ? commonGenres.length / minGenreListLen : 0;
+  const exact = 0.7 * overlap + 0.3 * jaccard;
 
-  // Czy on/ona jest tym kogo ja szukam? (25 pkt) — sprawdzamy wszystkie jego role (pole roles),
-  // nie tylko główną, i dopasowujemy niezależnie od formy zapisu (patrz roleMatchesAny wyżej).
+  // Gdy brak dokładnych wspólnych gatunków, sprawdzamy rodziny (np. "Rock Indie" i "Grunge" są
+  // oba w rodzinie "Rock") — to łagodniejszy, ale wciąż sensowny sygnał pokrewieństwa muzycznego.
+  const myFamilies = new Set(myGenres.map(genreFamily).filter(Boolean));
+  const theirFamilies = new Set(theirGenres.map(genreFamily).filter(Boolean));
+  const minFamilyCount = Math.min(myFamilies.size, theirFamilies.size);
+  const commonFamilyCount = [...myFamilies].filter(f => theirFamilies.has(f)).length;
+  const familyOverlap = minFamilyCount > 0 ? commonFamilyCount / minFamilyCount : 0;
+
+  const genreScore = Math.max(exact, 0.5 * familyOverlap);
+  score += Math.round(genreScore * 30);
+
+  // Wzajemność ról (do 40 pkt + bonus 10 za obustronne trafienie) — sprawdzamy wszystkie role
+  // (pole roles), nie tylko główną, i niezależnie od formy zapisu (patrz roleMatchesAny wyżej).
   const theirRoles = (p.roles && p.roles.length) ? p.roles : [p.role];
-  if (theirRoles.some(r => roleMatchesAny(r, myLookingFor))) score += 25;
-
-  // Czy ja jestem tym kogo on/ona szuka? (25 pkt) — to jest klucz! Analogicznie uwzględniamy
-  // wszystkie moje role.
   const myRoles = (currentProfile.roles && currentProfile.roles.length) ? currentProfile.roles : [currentProfile.role];
-  if (myRoles.some(r => roleMatchesAny(r, theirLookingFor))) score += 25;
+  const theyAreWhatISeek = theirRoles.some(r => roleMatchesAny(r, myLookingFor));
+  const iAmWhatTheySeek = myRoles.some(r => roleMatchesAny(r, theirLookingFor));
+  if (theyAreWhatISeek) score += 20;
+  if (iAmWhatTheySeek) score += 20;
+  if (theyAreWhatISeek && iAmWhatTheySeek) score += 10;
 
   // Wspólne miasto (10 pkt)
-  if (currentProfile.city && p.city && currentProfile.city.toLowerCase() === p.city.toLowerCase()) score += 10;
+  if (currentProfile.city && p.city && currentProfile.city.toLowerCase().trim() === p.city.toLowerCase().trim()) score += 10;
+
+  // Poziom doświadczenia: ten sam poziom to lekki plus, ale skrajne pary (amator vs profesjonalista)
+  // często nie są dobrym dopasowaniem (różne oczekiwania co do zaangażowania), więc karzemy je lekko.
+  if (currentProfile.experience_level && p.experience_level) {
+    if (currentProfile.experience_level === p.experience_level) score += 5;
+    else {
+      const extremes = new Set([currentProfile.experience_level, p.experience_level]);
+      if (extremes.has('amator') && extremes.has('profesjonalista')) score -= 5;
+    }
+  }
 
   return Math.min(99, Math.max(35, score));
 }
